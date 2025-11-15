@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- アプリのタイトル -->
+    <title>売上計算アプリ</title>
+    <!-- Tailwind CSSを読み込みます -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Excel出力ライブラリ(SheetJS)を読み込みます -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* 基本のフォント設定 */
+        body {
+            font-family: 'Inter', 'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif;
+        }
+        /* ボタンがタップされたときのアニメーション */
+        .btn-press {
+            transform: scale(0.95);
+            transition: transform 0.1s;
+        }
+        /* スクロールバーの見た目を少し控えめにします */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: #90cdf4; /* blue-300 */
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background-color: #ebf8ff; /* blue-100 */
+        }
+        
+        /* モーダル用のスタイル */
+        .modal {
+            transition: opacity 0.3s ease;
+        }
+        .modal-content {
+            transition: transform 0.3s ease;
+        }
+        /* テンキー用のボタンスタイル (CDN版では@applyが使えないため削除) */
+        /* .keypad-btn { ... } */
+    </style>
+</head>
+<body class="bg-blue-50 h-screen flex flex-col">
+    <!-- 画面全体のコンテナ -->
+    <div class="container mx-auto p-4 md:p-6 max-w-7xl flex flex-col flex-grow h-full">
+        
+        <!-- ヘッダー -->
+        <header class="text-center mb-4 flex-shrink-0 relative">
+            <!-- アプリのメインタイトル -->
+            <h1 class="text-2xl md:text-3xl font-bold text-blue-800">🎉 売上計算アプリ 🎉</h1>
+            <p class="text-lg text-blue-600 mt-2">商品の数を「＋」で選んでください</p>
+            
+            <!-- 商品設定ボタン -->
+            <button id="open-settings-btn" class="absolute top-0 right-0 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-2 px-4 rounded-full shadow-md transition-transform transform hover:scale-105">
+                ⚙️ 商品設定
+            </button>
+            
+            <!-- 本日の売上・お客様情報 -->
+            <!-- <div class="absolute bottom-0 right-0 flex gap-4">
+                <span id="daily-total-display" class="text-base font-bold text-blue-800">本日の総売上高: ¥ 0</span>
+                <span id="daily-count-display" class="text-base font-bold text-blue-800">本日のお客様: 0 人</span>
+            </div> -->
+        </header>
+
+        <!-- メインコンテンツ (左右2画面) -->
+        <main class="flex-grow flex flex-col md:flex-row gap-6 overflow-hidden">
+
+            <!-- 左画面: 商品リスト -->
+            <section class="md:w-1/2 flex flex-col h-full pr-2">
+                <!-- 商品リスト本体 (スクロール) -->
+                <div id="product-list" class="grid grid-cols-1 gap-3 overflow-y-auto custom-scrollbar flex-grow">
+                    <!-- JavaScriptで商品がここに追加されます -->
+                </div>
+            </section>
+
+            <!-- 右画面: 計算結果と記録 -->
+            <section class="md:w-1/2 flex flex-col h-full">
+                
+                <!-- 上部: 合計金額・操作エリア (スクロールしない) -->
+                <div class="flex-shrink-0 pr-2 space-y-4">
+                    <div class="p-3 bg-white rounded-2xl shadow-lg border-4 border-blue-500 space-y-3">
+                        <!-- 合計金額 -->
+                        <div>
+                            <h2 class="text-xl font-bold text-gray-700 text-center">合計金額</h2>
+                            <p id="total-amount" class="text-4xl md:text-5xl font-bold text-blue-700 text-center my-2">¥ 0</p>
+                        </div>
+                        
+                        <!-- お預かり・お釣りエリア (横並び) -->
+                        <div class="flex flex-col sm:flex-row gap-3">
+                            <!-- お預かり金額 (50%) -->
+                            <div class="sm:w-1/2">
+                                <label for="received-amount-input" class="block text-base font-bold text-gray-600 text-center">お預かり金額</label>
+                                <input type="text" id="received-amount-input" inputmode="numeric" class="w-full mt-1 p-1.5 text-3xl font-bold text-center border-2 border-gray-300 rounded-lg shadow-inner focus:outline-none focus:border-blue-500 cursor-pointer" placeholder="¥ 0" readonly>
+                            </div>
+                            <!-- お釣り (50%) -->
+                            <div class="sm:w-1/2">
+                                <h2 class="text-xl font-bold text-gray-700 text-center">お釣り</h2>
+                                <p id="change-amount-display" class="w-full mt-1 p-1.5 text-3xl font-bold text-red-600 text-center border-2 border-gray-300 rounded-lg shadow-inner">¥ 0</p>
+                            </div>
+                        </div>
+
+                        <!-- テンキー (電卓) -->
+                        <!-- <div id="keypad" class="hidden pt-3"> ... </div> -->
+                        <!-- ▲▲▲ 以前のインライン電卓は削除します ▲▲▲ -->
+
+                        <!-- 操作ボタンエリア -->
+                        <div class="text-center flex flex-col sm:flex-row justify-center items-center gap-3 pt-2">
+                            <button id="save-button" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-6 rounded-full text-lg shadow-md transition-transform transform hover:scale-105 w-full sm:w-auto disabled:bg-gray-400">
+                                💾 この結果を保存する
+                            </button>
+                            <button id="reset-button" class="bg-yellow-400 hover:bg-yellow-500 text-yellow-800 font-bold py-2 px-6 rounded-full text-lg shadow-md transition-transform transform hover:scale-105 w-full sm:w-auto">
+                                はじめから
+                            </button>
+                        </div>
+                        
+                        <!-- お釣り -->
+                        <!-- <div>
+                            <h2 class="text-xl font-bold text-gray-700 text-center">お釣り</h2>
+                            <p id="change-amount-display" class="w-full mt-1 p-1.5 text-3xl font-bold text-red-600 text-center border-2 border-gray-300 rounded-lg shadow-inner">¥ 0</p>
+                        </div> -->
+                    </div>
+                </div>
+
+                <!-- 下部: スクロールエリア (内訳・記録) -->
+                <div class="flex-grow overflow-y-auto custom-scrollbar pr-2 space-y-4 mt-4">
+                
+                    <!-- お会計の内訳（カート）エリア -->
+                    <div id="current-cart-container" class="p-3 bg-white rounded-lg shadow-md">
+                        <!-- JavaScriptでカートの内訳がここに追加されます -->
+                    </div>
+
+                    <!-- 本日の売上・お客様情報 (移動先) -->
+                    <div class="p-3 bg-white rounded-lg shadow-md flex flex-col sm:flex-row justify-around items-center gap-2">
+                        <span id="daily-total-display" class="text-base font-bold text-blue-800">本日の総売上高: ¥ 0</span>
+                        <span id="daily-count-display" class="text-base font-bold text-blue-800">本日のお客様: 0 人</span>
+                    </div>
+
+                    <!-- 計算の記録エリア -->
+                    <div id="history-container" class>
+                        <h2 class="text-xl font-bold text-blue-800 text-center mb-3">計算の記録</h2>
+                        <div id="history-list" class="space-y-3">
+                            <!-- 保存された結果がここに追加されます -->
+                        </div>
+                        <div class="text-center mt-4 flex flex-col sm:flex-row justify-center items-center gap-3">
+                             <button id="export-excel-button" class="bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-6 rounded-full text-lg shadow-md transition-transform transform hover:scale-105 hidden">
+                                 📈 Excelで出力する
+                             </button>
+                             <button id="clear-history-button" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-6 rounded-full text-lg shadow-md transition-transform transform hover:scale-105 hidden">
+                                 🗑️ 全ての記録を消す
+                             </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- フッター -->
+    <footer class="text-center p-2 text-xs text-gray-500 flex-shrink-0">
+        Ver.2025-11-15 | © 2025 MS. All Rights Reserved.
+    </footer>
+
+    <!-- 商品設定モーダル -->
+    <div id="settings-modal" class="modal fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-white w-full max-w-3xl rounded-2xl shadow-2xl p-6 md:p-8 transform scale-95">
+            <!-- モーダルヘッダー -->
+            <div class="flex justify-between items-center mb-6">
+                <h2 class="text-3xl font-bold text-blue-800">⚙️ 商品設定</h2>
+                <button id="close-settings-btn" class="text-gray-400 hover:text-gray-600 text-4xl leading-none">&times;</button>
+            </div>
+
+            <!-- モーダルボディ (スクロール) -->
+            <div class="space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar pr-2">
+                <div class="flex flex-col md:flex-row gap-6">
+                    <!-- 左側: 商品管理フォーム -->
+                    <div class="md:w-1/2">
+                        <form id="product-form" class="bg-gray-50 p-4 rounded-lg shadow-inner">
+                            <input type="hidden" id="editing-product-id">
+                            <h3 id="form-title" class="text-xl font-bold text-gray-700 mb-4">新規商品を追加</h3>
+                            <div class="mb-4">
+                                <label for="product-name" class="block text-sm font-medium text-gray-600 mb-1">商品名</label>
+                                <input type="text" id="product-name" class="w-full p-2 border border-gray-300 rounded-md" required>
+                            </div>
+                            <div class="mb-4">
+                                <label for="product-price" class="block text-sm font-medium text-gray-600 mb-1">価格 (円)</label>
+                                <input type="text" id="product-price" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md" required>
+                            </div>
+                            <button type="submit" id="save-product-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">
+                                追加する
+                            </button>
+                            <button type="button" id="cancel-edit-btn" class="w-full bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded-lg mt-2 hidden">
+                                キャンセル
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- 右側: 現在の商品リスト -->
+                    <div class="md:w-1/2">
+                        <h3 class="text-xl font-bold text-gray-700 mb-4">登録済み商品リスト</h3>
+                        <p class="text-sm text-gray-500 mb-2">（単価の高い順で表示）</p>
+                        <div id="product-settings-list" class="h-64 overflow-y-auto custom-scrollbar space-y-2 pr-2 border p-2 rounded-md bg-gray-50">
+                            <!-- 商品設定リストがここに挿入されます -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 一括登録フォーム -->
+                <div>
+                    <h3 class="text-xl font-bold text-gray-700 mb-4">一括登録 (コピペ用)</h3>
+                    <form id="bulk-product-form" class="bg-gray-50 p-4 rounded-lg shadow-inner">
+                        <p class="text-sm text-gray-600 mb-2">Excel等から「商品名,価格」の形式で貼り付けてください。</p>
+                        <textarea id="bulk-product-input" class="w-full p-2 border border-gray-300 rounded-md" rows="5" placeholder="豆皿,100&#10;小鉢,200&#10;中皿,400"></textarea>
+                        <button type="submit" id="bulk-save-btn" class="w-full mt-2 bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">
+                            一括登録する
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+
+            <!-- モーダルフッター -->
+            <div class="text-center mt-6">
+                <p class="text-sm text-gray-500">※設定を終えたら閉じるボタンを押してください。<br>メイン画面の商品リストが更新されます。</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 電卓モーダル -->
+    <div id="keypad-modal" class="modal fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50 hidden opacity-0">
+        <div class="modal-content bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 transform scale-95">
+            <!-- モーダルヘッダー (入力金額表示) -->
+            <div class="mb-4">
+                <label class="block text-base font-bold text-gray-600 text-center">お預かり金額</label>
+                <p id="keypad-display" class="w-full mt-1 p-1.5 text-4xl font-bold text-center text-blue-700 border-2 border-gray-300 rounded-lg shadow-inner">¥ 0</p>
+            </div>
+            
+            <!-- テンキー (電卓) -->
+            <div id="keypad-grid" class="pt-3">
+                <div class="grid grid-cols-4 gap-2">
+                    <!-- ショートカットボタン (クラスを直接適用) -->
+                    <button class="keypad-btn w-full h-14 bg-green-200 hover:bg-green-300 text-green-800 text-lg rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="1000">+1000</button>
+                    <button class="keypad-btn w-full h-14 bg-green-200 hover:bg-green-300 text-green-800 text-lg rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="5000">+5000</button>
+                    <button class="keypad-btn w-full h-14 bg-green-200 hover:bg-green-300 text-green-800 text-lg rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="10000">+10000</button>
+                    <button class="keypad-btn w-full h-14 bg-green-200 hover:bg-green-300 text-green-800 text-lg rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="exact">ぴったり</button>
+
+                    <!-- 数字ボタン (クラスを直接適用) -->
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="7">7</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="8">8</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="9">9</button>
+                    <button class="keypad-btn w-full h-14 bg-yellow-400 hover:bg-yellow-500 text-yellow-900 rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="C">C</button>
+                    
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="4">4</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="5">5</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="6">6</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="BS">BS</button>
+
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="1">1</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="2">2</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="3">3</button>
+                    <button id="keypad-close-btn" class="keypad-btn w-full h-14 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-2xl font-bold shadow-md transition-transform" data-key="OK">OK</button>
+                    
+                    <button class="keypad-btn col-span-2 w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="0">0</button>
+                    <button class="keypad-btn w-full h-14 bg-gray-200 hover:bg-gray-300 rounded-lg text-2xl font-bold text-gray-800 shadow-md transition-transform" data-key="00">00</button>
+                    <!-- OKボタンが右側にあるため、ここは空き -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        // デフォルトの商品データ (初回起動時やローカルストレージが空の場合に使用)
+	    const defaultProducts = [
+	        { id: 1, name: '豆皿（小）', price: 100 },
+	        { id: 2, name: '豆皿（中）', price: 150 },
+	        { id: 3, name: '小鉢', price: 200 },
+	        { id: 4, name: '豆皿（大）', price: 200 },
+	        { id: 5, name: '歯ブラシ立て（小）', price: 200 },
+	        { id: 6, name: '小皿（小）', price: 200 },
+	        { id: 7, name: '小皿（大）', price: 300 },
+	        { id: 8, name: '中鉢', price: 400 },
+	        { id: 9, name: '中皿', price: 400 },
+	        { id: 10, name: '湯呑', price: 400 },
+	        { id: 11, name: '茶碗', price: 400 },
+	        { id: 12, name: 'どんぶり（小）', price: 500 },
+	        { id: 13, name: '歯ブラシ立て（大）', price: 500 },
+	        { id: 14, name: '大皿', price: 600 },
+	        { id: 15, name: 'どんぶり（大）', price: 700 },
+	        { id: 16, name: '特大皿', price: 800 }
+	    ];
+        
+        // ローカルストレージのキー
+        const PRODUCT_STORAGE_KEY = 'potteryProducts';
+        const HISTORY_STORAGE_KEY = 'salesHistory';
+
+        // ページが読み込まれた後に全ての処理を実行する
+        document.addEventListener('DOMContentLoaded', () => {
+            let products = []; // メイン画面用の商品データ（数量を含む）
+            let currentTotal = 0;
+            let masterProducts = []; // 設定画面用のマスターデータ
+
+            // DOM要素の取得
+            const productList = document.getElementById('product-list');
+            const totalAmountElement = document.getElementById('total-amount');
+            const resetButton = document.getElementById('reset-button');
+            const saveButton = document.getElementById('save-button');
+            const historyList = document.getElementById('history-list');
+            const clearHistoryButton = document.getElementById('clear-history-button');
+            const exportExcelButton = document.getElementById('export-excel-button');
+            const currentCartContainer = document.getElementById('current-cart-container');
+            
+            // お釣り計算関連のDOM
+            const receivedAmountInput = document.getElementById('received-amount-input');
+            const changeAmountDisplay = document.getElementById('change-amount-display');
+
+            // 売上表示関連のDOM
+            const dailyTotalDisplay = document.getElementById('daily-total-display');
+            const dailyCountDisplay = document.getElementById('daily-count-display');
+
+            // 設定モーダル関連のDOM要素
+            const settingsModal = document.getElementById('settings-modal');
+            const modalContent = document.querySelector('.modal-content');
+            const openSettingsBtn = document.getElementById('open-settings-btn');
+            const closeSettingsBtn = document.getElementById('close-settings-btn');
+            const productForm = document.getElementById('product-form');
+            const formTitle = document.getElementById('form-title');
+            const editingProductId = document.getElementById('editing-product-id');
+            const productNameInput = document.getElementById('product-name');
+            const productPriceInput = document.getElementById('product-price');
+            const saveProductBtn = document.getElementById('save-product-btn');
+            const cancelEditBtn = document.getElementById('cancel-edit-btn');
+            const productSettingsList = document.getElementById('product-settings-list');
+            
+            // 一括登録フォームのDOM
+            const bulkProductForm = document.getElementById('bulk-product-form');
+            const bulkProductInput = document.getElementById('bulk-product-input');
+
+            // テンキーのDOM
+            // const keypad = document.getElementById('keypad'); // 削除
+            const keypadModal = document.getElementById('keypad-modal');
+            const keypadModalContent = keypadModal.querySelector('.modal-content');
+            const keypadDisplay = document.getElementById('keypad-display');
+            const keypadGrid = document.getElementById('keypad-grid');
+
+            // --- 商品ストレージ管理 (CRUD) ---
+
+            /**
+             * ローカルストレージから商品マスターを読み込む
+             * @returns {Array} ソート済みの商品マスターデータ
+             */
+            function loadProductsFromStorage() {
+                const storedProducts = localStorage.getItem(PRODUCT_STORAGE_KEY);
+                if (storedProducts) {
+                    masterProducts = JSON.parse(storedProducts);
+                } else {
+                    // 初回起動時はデフォルトデータをセット
+                    masterProducts = defaultProducts;
+                    saveProductsToStorage();
+                }
+                // 価格の降順（高い順）にソートして返す
+                return masterProducts.sort((a, b) => b.price - a.price);
+            }
+
+            /**
+             * ローカルストレージに商品マスターを保存する
+             */
+            function saveProductsToStorage() {
+                localStorage.setItem(PRODUCT_STORAGE_KEY, JSON.stringify(masterProducts));
+            }
+
+            /**
+             * 商品をフォームから追加または更新する
+             * @param {Event} e - フォーム送信イベント
+             */
+            function handleSaveProduct(e) {
+                e.preventDefault();
+                const name = productNameInput.value;
+                // テキスト入力から「¥」や「,」を除去して数値に変換
+                const price = parseInt(productPriceInput.value.replace(/¥|,|円/g, ''), 10);
+                const id = editingProductId.value; // これは文字列
+
+                if (!name || isNaN(price) || price < 0) {
+                    // alert('有効な商品名と価格（0以上）を入力してください。');
+                    // カスタムアラート（モーダルなど）を推奨
+                    console.error('有効な商品名と価格（0以上）を入力してください。');
+                    return;
+                }
+
+                if (id) {
+                    // 更新処理
+                    const index = masterProducts.findIndex(p => p.id === parseInt(id, 10)); // 数値として比較
+                    if (index > -1) {
+                        masterProducts[index] = { ...masterProducts[index], name, price };
+                    }
+                } else {
+                    // 新規追加処理
+                    const newProduct = {
+                        id: Date.now(), // 数値
+                        name,
+                        price
+                    };
+                    masterProducts.push(newProduct);
+                }
+
+                saveProductsToStorage();
+                renderProductSettings();
+                resetProductForm();
+            }
+
+            /**
+             * 商品を削除する
+             * @param {number} id - 削除する商品のID (数値)
+             */
+            function handleDeleteProduct(id) {
+                // iFrameで動作するよう window.confirm を使用
+                if (window.confirm('この商品を削除しますか？\n（過去の売上記録には影響しません）')) {
+                    masterProducts = masterProducts.filter(p => p.id !== id);
+                    saveProductsToStorage();
+                    renderProductSettings();
+                }
+            }
+
+            /**
+             * 商品編集フォームをリセットする
+             */
+            function resetProductForm() {
+                productForm.reset();
+                editingProductId.value = '';
+                formTitle.textContent = '新規商品を追加';
+                saveProductBtn.textContent = '追加する';
+                cancelEditBtn.classList.add('hidden');
+            }
+
+            /**
+             * 商品編集フォームにデータを読み込む
+             * @param {number} id - 編集する商品のID (数値)
+             */
+            function loadProductForEdit(id) {
+                const product = masterProducts.find(p => p.id === id);
+                if (product) {
+                    editingProductId.value = product.id.toString(); // 文字列としてセット
+                    productNameInput.value = product.name;
+                    productPriceInput.value = product.price; // 数値のままセット
+                    formTitle.textContent = '商品を編集';
+                    saveProductBtn.textContent = '更新する';
+                    cancelEditBtn.classList.remove('hidden');
+                }
+            }
+
+            /**
+             * 設定モーダルに商品リストを描画する
+             */
+            function renderProductSettings() {
+                productSettingsList.innerHTML = '';
+                const products = loadProductsFromStorage(); // ソート済みのリストを取得
+                if (products.length === 0) {
+                    productSettingsList.innerHTML = '<p class="text-gray-500 text-center">商品が登録されていません</p>';
+                    return;
+                }
+                
+                products.forEach(product => {
+                    const item = `
+                        <div class="flex items-center justify-between p-2 bg-white rounded shadow-sm">
+                            <div>
+                                <p class="font-medium text-gray-800">${product.name}</p>
+                                <p class="text-sm text-gray-500">¥ ${product.price.toLocaleString()}</p>
+                            </div>
+                            <div class="flex gap-2">
+                                <button class="edit-product-btn text-xs bg-blue-100 hover:bg-blue-500 hover:text-white text-blue-700 py-1 px-2 rounded" data-id="${product.id}">編集</button>
+                                <button class="delete-product-btn text-xs bg-red-100 hover:bg-red-500 hover:text-white text-red-700 py-1 px-2 rounded" data-id="${product.id}">削除</button>
+                            </div>
+                        </div>
+                    `;
+                    productSettingsList.insertAdjacentHTML('beforeend', item);
+                });
+            }
+
+            /**
+             * 商品を一括登録する
+             * @param {Event} e - フォーム送信イベント
+             */
+            function handleBulkSaveProduct(e) {
+                e.preventDefault();
+                const inputText = bulkProductInput.value;
+                if (!inputText.trim()) {
+                    // alert('登録するデータを入力してください。');
+                    console.error('登録するデータを入力してください。');
+                    return;
+                }
+
+                const lines = inputText.split('\n');
+                let addedCount = 0;
+                
+                loadProductsFromStorage(); // 現在のマスターデータを読み込む
+
+                lines.forEach((line, index) => {
+                    const trimmedLine = line.trim();
+                    if (!trimmedLine) return; // 空行はスキップ
+
+                    // コンマ、タブ、全角スペース、半角スペースのいずれかで分割 ('i' を削除)
+                    const parts = trimmedLine.split(/,|\t| |　/).filter(Boolean); // filter(Boolean)で空の要素を除去
+
+                    if (parts.length >= 2) {
+                        const name = parts.slice(0, -1).join(' '); // 最後の要素以外を商品名として結合
+                        const priceText = parts[parts.length - 1]; // 最後の要素を価格として取得
+                        const price = parseInt(priceText.replace(/¥|,|円/g, ''), 10); // ¥やカンマ、円を除去
+
+                        if (name && !isNaN(price) && price >= 0) {
+                            const newProduct = {
+                                id: Date.now() + index, // 簡易的なユニークID
+                                name: name.trim(),
+                                price: price
+                            };
+                            masterProducts.push(newProduct);
+                            addedCount++;
+                        }
+                    }
+                });
+
+                if (addedCount > 0) {
+                    saveProductsToStorage();
+                    renderProductSettings(); // 設定リストを再描画
+                    bulkProductInput.value = ''; // テキストエリアをクリア
+                    // alert(`${addedCount}件の商品を新しく登録しました。`);
+                    console.log(`${addedCount}件の商品を新しく登録しました。`);
+                } else {
+                    // alert('登録できる有効な形式（商品名 価格）のデータが見つかりませんでした。');
+                    console.error('登録できる有効な形式（商品名 価格）のデータが見つかりませんでした。');
+                }
+            }
+
+            // --- 設定モーダルの開閉 ---
+
+            /**
+             * 設定モーダルを開く
+             */
+            function openSettingsModal() {
+                renderProductSettings();
+                resetProductForm();
+                settingsModal.classList.remove('hidden');
+                setTimeout(() => {
+                    settingsModal.classList.remove('opacity-0');
+                    modalContent.classList.remove('scale-95');
+                }, 10);
+            }
+
+            /**
+             * 設定モーダルを閉じる
+             */
+            function closeSettingsModal() {
+                settingsModal.classList.add('opacity-0');
+                modalContent.classList.add('scale-95');
+                setTimeout(() => {
+                    settingsModal.classList.add('hidden');
+                    // モーダルを閉じたらメイン画面を再初期化して商品リストを更新
+                    initializeApp();
+                }, 300);
+            }
+
+            // --- アプリ本体のロジック ---
+
+            /**
+             * アプリのメイン処理を初期化・リセットする
+             */
+            function initializeApp() {
+                // ストレージから商品マスターを読み込む
+                const currentMasterProducts = loadProductsFromStorage();
+                // メイン画面用の商品データ（数量0）を生成
+                products = currentMasterProducts.map(p => ({ ...p, quantity: 0 }));
+                
+                renderProducts(); // 商品リストを描画
+                updateTotal(); // 合計金額関連を更新
+                renderHistory(); // 記録リストと日次サマリーを更新
+                
+                // お釣り欄もリセット
+                receivedAmountInput.value = '';
+                calculateChange();
+                
+                // テンキーも非表示にする
+                // keypad.classList.add('hidden'); // 削除
+                keypadModal.classList.add('hidden', 'opacity-0');
+                keypadModalContent.classList.add('scale-95');
+            }
+            
+            /**
+             * 商品リストを画面に描画する
+             */
+            function renderProducts() {
+                productList.innerHTML = ''; // リストを一旦空にする
+                if (products.length === 0) {
+                    productList.innerHTML = '<p class="text-gray-500 text-center">商品が登録されていません。<br>右上の「⚙️ 商品設定」から商品を追加してください。</p>';
+                    return;
+                }
+                
+                // 商品カードを生成してリストに追加
+                products.forEach((product, index) => {
+                    const productCard = `
+                        <div class="product-card bg-white p-3 rounded-xl shadow-md flex items-center justify-between gap-3" data-name="${product.name.toLowerCase()}" data-index="${index}">
+                            <!-- 商品情報 -->
+                            <div class="flex-grow">
+                                <p class="text-lg font-bold text-gray-800">${product.name}</p>
+                                <p class="text-base text-gray-500">¥ ${product.price.toLocaleString()}</p>
+                            </div>
+                            <!-- 数量コントローラー -->
+                            <div class="flex items-center gap-2">
+                                <button class="quantity-btn minus-btn bg-red-500 text-white rounded-full w-10 h-10 text-2xl flex items-center justify-center shadow-md disabled:opacity-50">-</button>
+                                <span class="quantity-display text-2xl font-bold text-blue-800 w-10 text-center">${product.quantity}</span>
+                                <button class="quantity-btn plus-btn bg-green-500 text-white rounded-full w-10 h-10 text-2xl flex items-center justify-center shadow-md">+</button>
+                            </div>
+                        </div>
+                    `;
+                    productList.insertAdjacentHTML('beforeend', productCard);
+                });
+            }
+
+            /**
+             * 数量ボタンのイベントリスナー（イベント委任）
+             */
+            function addQuantityButtonListeners() {
+                productList.addEventListener('click', (e) => {
+                    // クリックされたのが .quantity-btn またはその子要素か判定
+                    const button = e.target.closest('.quantity-btn');
+                    if (!button) return;
+                    
+                    // 親の .product-card からインデックスを取得
+                    const card = button.closest('.product-card');
+                    if (!card) return;
+                    const index = parseInt(card.dataset.index, 10);
+                    
+                    let change = 0;
+                    if (button.classList.contains('plus-btn')) {
+                        change = 1;
+                    } else if (button.classList.contains('minus-btn')) {
+                        change = -1;
+                    }
+
+                    // 数量変更処理を実行
+                    if (change !== 0) {
+                        handleQuantityChange(index, change);
+                        // ボタン押下時のアニメーション
+                        button.classList.add('btn-press');
+                        setTimeout(() => button.classList.remove('btn-press'), 100);
+                    }
+                });
+            }
+            
+            /**
+             * 数量を変更する
+             * @param {number} index - 商品のインデックス
+             * @param {number} change - 変更量 (+1 または -1)
+             */
+            function handleQuantityChange(index, change) {
+                const product = products[index];
+                // 数量が0未満にならないように制御
+                if (product && product.quantity + change >= 0) {
+                    product.quantity += change;
+                    updateProductDisplay(index); // 該当カードの表示を更新
+                    updateTotal(); // 全体の合計を更新
+                }
+            }
+
+            /**
+             * 特定の商品の表示（数量とマイナスボタンの状態）を更新する
+             * @param {number} index - 商品のインデックス
+             */
+            function updateProductDisplay(index) {
+                const productElement = productList.querySelector(`.product-card[data-index="${index}"]`);
+                if (productElement) {
+                    productElement.querySelector('.quantity-display').textContent = products[index].quantity;
+                    productElement.querySelector('.minus-btn').disabled = products[index].quantity === 0;
+                }
+            }
+            
+            /**
+             * 合計金額を計算して表示を更新する
+             */
+            function updateTotal() {
+                currentTotal = products.reduce((sum, product) => sum + (product.price * product.quantity), 0);
+                totalAmountElement.textContent = `¥ ${currentTotal.toLocaleString()}`;
+                saveButton.disabled = currentTotal === 0; // カートが空なら保存ボタンを無効化
+                renderCurrentCart(); // お会計の内訳を更新
+                calculateChange(); // お釣りを再計算
+            }
+
+            // --- お釣り・お預かり金額関連 ---
+
+            /**
+             * お預かり金額入力欄のフォーカスが外れた時（コンマ付け）
+             */
+            function formatReceivedAmount() {
+                const value = parseInt(receivedAmountInput.value.replace(/¥|,|円/g, ''), 10);
+                if (!isNaN(value) && value > 0) {
+                    receivedAmountInput.value = `¥ ${value.toLocaleString()}`;
+                } else {
+                    receivedAmountInput.value = ''; // 不正な値はクリア
+                }
+            }
+
+            /**
+             * お預かり金額入力欄にフォーカスが当たった時（コンマ除去）
+             */
+            function unformatReceivedAmount() {
+                const value = parseInt(receivedAmountInput.value.replace(/¥|,|円/g, ''), 10);
+                if (!isNaN(value) && value >= 0) { // 0も許可する
+                    receivedAmountInput.value = value;
+                } else {
+                    receivedAmountInput.value = '';
+                }
+            }
+            
+            /**
+             * お釣りを計算する
+             */
+            function calculateChange() {
+                // 入力値から「¥」や「,」を除去して数値に
+                const receivedAmountText = receivedAmountInput.value.replace(/¥|,|円/g, '');
+                const receivedAmount = parseInt(receivedAmountText, 10);
+
+                // モーダル内の表示も更新 (フォーマットなしの数値)
+                // keypadDisplay.textContent = `¥ ${receivedAmount.toLocaleString()}`; // OK押下時にフォーマットするので不要
+                
+                // お預かりが未入力、0、または合計金額未満の場合はお釣りを0円表示
+                if (isNaN(receivedAmount) || receivedAmount === 0 || receivedAmount < currentTotal) {
+                    changeAmountDisplay.textContent = '¥ 0';
+                    return;
+                }
+
+                const change = receivedAmount - currentTotal;
+                changeAmountDisplay.textContent = `¥ ${change.toLocaleString()}`;
+            }
+
+            // --- カートと履歴 ---
+
+            /**
+             * 現在のカート（お会計の内訳）を表示する
+             */
+            function renderCurrentCart() {
+                const cartItems = products.filter(p => p.quantity > 0);
+                
+                if (cartItems.length === 0) {
+                    currentCartContainer.innerHTML = '<p class="text-center text-gray-500">（カートは空です）</p>';
+                    return;
+                }
+
+                // カート内の各商品リストを生成
+                const itemsHtml = cartItems.map(item => `
+                    <li class="flex justify-between py-1 text-base">
+                        <span class="text-gray-700">${item.name} x ${item.quantity}</span>
+                        <span class="font-medium text-gray-800">¥ ${(item.price * item.quantity).toLocaleString()}</span>
+                    </li>
+                `).join('');
+
+                // カート全体のHTMLを生成（内訳リストのスクロールは削除）
+                currentCartContainer.innerHTML = `
+                    <h3 class="text-lg font-bold text-blue-800 text-center mb-2">お会計の内訳</h3>
+                    <ul class="space-y-1">${itemsHtml}</ul>
+                `;
+            }
+
+            /**
+             * 記録リストと日次サマリーを表示する
+             */
+            function renderHistory() {
+                const history = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)) || [];
+                historyList.innerHTML = '';
+
+                // 今日の日付 (YYYY/MM/DD) を取得
+                const todayStr = formatDate(new Date(), true);
+                let todayTotal = 0;
+                let todayCount = 0;
+
+                if (history.length > 0) {
+                    clearHistoryButton.classList.remove('hidden');
+                    exportExcelButton.classList.remove('hidden');
+                    
+                    // 履歴を逆順（新しい順）に表示
+                    history.slice().reverse().forEach(result => {
+                        // 日付が今日の記録と一致するかチェック
+                        if (result.date.startsWith(todayStr)) {
+                            // --- ここからが補完部分 ---
+                            todayTotal += result.total;
+                            todayCount++;
+                        }
+
+                        // 商品内訳のHTMLを生成
+                        const itemsHtml = result.items.map(item => `
+                            <li class="flex justify-between text-sm">
+                                <span class="text-gray-600">${item.name} x ${item.quantity}</span>
+                                <span class="font-medium text-gray-700">¥ ${(item.price * item.quantity).toLocaleString()}</span>
+                            </li>
+                        `).join('');
+
+                        // 履歴カードのHTMLを生成 (削除ボタンを追加)
+                        const historyCard = `
+                            <div class="p-3 bg-white rounded-lg shadow-sm border border-gray-200">
+                                <div class="flex justify-between items-center mb-2">
+                                    <span class="font-bold text-base text-blue-700">¥ ${result.total.toLocaleString()}</span>
+                                    <div>
+                                        <span class="text-xs text-gray-500 mr-2">${result.date}</span>
+                                        <button class="delete-history-btn text-xs bg-red-100 hover:bg-red-500 hover:text-white text-red-700 py-1 px-2 rounded" data-id="${result.id}">
+                                            削除
+                                        </button>
+                                    </div>
+                                </div>
+                                <ul class="space-y-1">${itemsHtml}</ul>
+                            </div>
+                        `;
+                        historyList.insertAdjacentHTML('beforeend', historyCard);
+                    });
+                } else {
+                    historyList.innerHTML = '<p class="text-center text-gray-500">（まだ記録はありません）</p>';
+                    clearHistoryButton.classList.add('hidden');
+                    exportExcelButton.classList.add('hidden');
+                }
+
+                // ヘッダーの日次サマリーを更新
+                dailyTotalDisplay.textContent = `本日の総売上高: ¥ ${todayTotal.toLocaleString()}`;
+                dailyCountDisplay.textContent = `本日のお客様: ${todayCount} 人`;
+            }
+
+            /**
+             * 特定の履歴を削除する
+             * @param {number} id - 削除する履歴のID (数値)
+             */
+            function handleDeleteHistoryItem(id) {
+                if (window.confirm('この記録を1件削除しますか？')) {
+                    let history = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)) || [];
+                    history = history.filter(item => item.id !== id);
+                    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+                    renderHistory(); // 画面を再描画（サマリーも更新される）
+                }
+            }
+
+
+            /**
+             * 現在の計算結果を履歴に保存する
+             */
+            function saveResult() {
+                if (currentTotal === 0) return; // 合計0円は保存しない
+
+                const history = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)) || [];
+                const cartItems = products.filter(p => p.quantity > 0).map(p => ({
+                    id: p.id,
+                    name: p.name,
+                    price: p.price,
+                    quantity: p.quantity
+                }));
+
+                const newResult = {
+                    id: Date.now(),
+                    date: formatDate(new Date()), // YYYY/MM/DD HH:mm 形式
+                    total: currentTotal,
+                    items: cartItems
+                };
+
+                history.push(newResult);
+                localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+
+                // 保存後はリセット
+                initializeApp();
+            }
+
+            /**
+             * 全ての履歴を消去する
+             */
+            function clearHistory() {
+                // iFrameで動作するよう window.confirm を使用
+                if (window.confirm('本当に全ての計算記録を削除しますか？\n（この操作は元に戻せません）')) {
+                    localStorage.removeItem(HISTORY_STORAGE_KEY);
+                    renderHistory(); // 画面を更新
+                }
+            }
+
+            /**
+             * 日付を指定のフォーマット（YYYY/MM/DD HH:mm または YYYY/MM/DD）に整形する
+             * @param {Date} date - 日付オブジェクト
+             * @param {boolean} [dateOnly=false] - 日付のみ（YYYY/MM/DD）にするか
+             * @returns {string} フォーマットされた日付文字列
+             */
+            function formatDate(date, dateOnly = false) {
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, '0');
+                const d = String(date.getDate()).padStart(2, '0');
+                
+                if (dateOnly) {
+                    return `${y}/${m}/${d}`;
+                }
+                
+                const h = String(date.getHours()).padStart(2, '0');
+                const min = String(date.getMinutes()).padStart(2, '0');
+                return `${y}/${m}/${d} ${h}:${min}`;
+            }
+
+            /**
+             * 履歴データをExcelファイルとして出力する (コンマ区切り・シート名変更)
+             */
+            function exportToExcel() {
+                const history = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)) || [];
+                if (history.length === 0) {
+                    // alert('出力する記録がありません。');
+                    console.error('出力する記録がありません。');
+                    return;
+                }
+
+                // --- 1. ワークブック作成 ---
+                const wb = XLSX.utils.book_new();
+                const todayStr = formatDate(new Date(), true).replace(/\//g, '-');
+
+                // --- 2. シート1: 売上記録 (詳細) ---
+                const data_details = [];
+                // ヘッダー行 (取引IDを削除)
+                data_details.push(['取引日時', '合計金額', '商品名', '単価', '数量', '小計']);
+
+                let totalSales = 0;
+                const productSummary = {}; // 商品別集計用
+
+                // データ行 (数値は数値としてプッシュ)
+                history.forEach(result => {
+                    totalSales += result.total; // 総売上を計算
+
+                    if (result.items.length > 0) {
+                        result.items.forEach((item, index) => {
+                            data_details.push([
+                                index === 0 ? result.date : '', // 最初の行にのみ取引日時と合計を表示
+                                index === 0 ? result.total : '',
+                                item.name,
+                                item.price,
+                                item.quantity,
+                                item.price * item.quantity
+                            ]);
+
+                            // サマリーのための集計
+                            if (!productSummary[item.name]) {
+                                productSummary[item.name] = { quantity: 0, amount: 0 };
+                            }
+                            productSummary[item.name].quantity += item.quantity;
+                            productSummary[item.name].amount += item.price * item.quantity;
+                        });
+                    } else {
+                        data_details.push([
+                            result.date,
+                            result.total,
+                            '(内訳なし)',
+                            null, // 単価
+                            null, // 数量
+                            null  // 小計
+                        ]);
+                    }
+                });
+
+                const ws_details = XLSX.utils.aoa_to_sheet(data_details);
+                // 列幅の調整
+                ws_details['!cols'] = [
+                    { wch: 20 }, // 取引日時
+                    { wch: 12 }, // 合計金額
+                    { wch: 30 }, // 商品名
+                    { wch: 12 }, // 単価
+                    { wch: 8 },  // 数量
+                    { wch: 12 }  // 小計
+                ];
+                
+                // セルの書式設定 (売上記録)
+                for (let R = 1; R < data_details.length; ++R) {
+                    // B列: 合計金額
+                    const cellB = ws_details[XLSX.utils.encode_cell({c: 1, r: R})];
+                    if (cellB && cellB.v !== '') { cellB.t = 'n'; cellB.z = '#,##0'; }
+                    // D列: 単価
+                    const cellD = ws_details[XLSX.utils.encode_cell({c: 3, r: R})];
+                    if (cellD && cellD.v !== null) { cellD.t = 'n'; cellD.z = '#,##0'; }
+                    // E列: 数量
+                    const cellE = ws_details[XLSX.utils.encode_cell({c: 4, r: R})];
+                    if (cellE && cellE.v !== null) { cellE.t = 'n'; cellE.z = '#,##0'; }
+                    // F列: 小計
+                    const cellF = ws_details[XLSX.utils.encode_cell({c: 5, r: R})];
+                    if (cellF && cellF.v !== null) { cellF.t = 'n'; cellF.z = '#,##0'; }
+                }
+
+                XLSX.utils.book_append_sheet(wb, ws_details, '売上記録');
+
+
+                // --- 3. シート2: 商品別 (旧サマリー) ---
+                const data_summary = [];
+                
+                // 全体サマリー
+                data_summary.push(['集計項目', '値']);
+                data_summary.push(['総売上金額', totalSales]);
+                data_summary.push(['総客数 (取引回数)', history.length]);
+                data_summary.push([]); // 空行
+
+                // 商品別サマリー
+                data_summary.push(['商品名', '販売数量 合計', '売上金額 合計']);
+                
+                const sortedProducts = Object.keys(productSummary).map(name => ({
+                    name: name,
+                    quantity: productSummary[name].quantity,
+                    amount: productSummary[name].amount
+                })).sort((a, b) => b.amount - a.amount);
+
+                sortedProducts.forEach(item => {
+                    data_summary.push([
+                        item.name,
+                        item.quantity,
+                        item.amount
+                    ]);
+                });
+
+                const ws_summary = XLSX.utils.aoa_to_sheet(data_summary);
+                // 列幅の調整
+                ws_summary['!cols'] = [
+                    { wch: 30 }, // 集計項目 / 商品名
+                    { wch: 15 }, // 値 / 販売数量
+                    { wch: 15 }  // (空) / 売上金額
+                ];
+
+                // セルの書式設定 (商品別)
+                // B2: 総売上金額
+                const cell_b2 = ws_summary[XLSX.utils.encode_cell({c: 1, r: 1})];
+                if (cell_b2) { cell_b2.t = 'n'; cell_b2.z = '#,##0'; }
+                // B3: 総客数
+                const cell_b3 = ws_summary[XLSX.utils.encode_cell({c: 1, r: 2})];
+                if (cell_b3) { cell_b3.t = 'n'; cell_b3.z = '#,##0'; }
+
+                // 6行目 (インデックス 5) から開始
+                for (let R = 5; R < data_summary.length; ++R) {
+                    // B列: 販売数量
+                    const cellQty = ws_summary[XLSX.utils.encode_cell({c: 1, r: R})];
+                    if (cellQty) { cellQty.t = 'n'; cellQty.z = '#,##0'; }
+                    // C列: 売上金額
+                    const cellAmt = ws_summary[XLSX.utils.encode_cell({c: 2, r: R})];
+                    if (cellAmt) { cellAmt.t = 'n'; cellAmt.z = '#,##0'; }
+                }
+
+                // シート名変更
+                XLSX.utils.book_append_sheet(wb, ws_summary, '商品別');
+
+                // --- 4. ファイルのダウンロード ---
+                XLSX.writeFile(wb, `売上記録_${todayStr}.xlsx`);
+            }
+
+
+            // --- イベントリスナーの設定 ---
+
+            // メイン画面のボタン
+            resetButton.addEventListener('click', initializeApp);
+            saveButton.addEventListener('click', saveResult);
+            clearHistoryButton.addEventListener('click', clearHistory);
+            exportExcelButton.addEventListener('click', exportToExcel);
+
+            // 商品リストの数量ボタン（イベント委任）
+            addQuantityButtonListeners();
+            
+            // お預かり金額の入力処理 (テンキー表示)
+            receivedAmountInput.addEventListener('click', () => {
+                unformatReceivedAmount();
+                // モーダルの表示を現在の入力値（数値のみ）で更新
+                const currentVal = receivedAmountInput.value || '0';
+                keypadDisplay.textContent = parseInt(currentVal, 10).toLocaleString(); // モーダル表示はコンマ区切り
+                // keypad.classList.remove('hidden'); // 削除
+                openKeypadModal();
+            });
+            // receivedAmountInput.addEventListener('input', calculateChange); // 削除
+            // receivedAmountInput.addEventListener('focus', unformatReceivedAmount); // 削除
+            // receivedAmountInput.addEventListener('blur', formatReceivedAmount); // 削除
+
+            // テンキーの操作（イベント委任）
+            keypadGrid.addEventListener('click', (e) => {
+                const button = e.target.closest('.keypad-btn');
+                if (!button) return;
+
+                const key = button.dataset.key;
+                let currentValue = receivedAmountInput.value; // 内部的な値（コンマなし）
+
+                // ボタン押下アニメーション
+                button.classList.add('btn-press');
+                setTimeout(() => button.classList.remove('btn-press'), 100);
+
+                switch (key) {
+                    case 'OK':
+                        // formatReceivedAmount(); // 閉じる関数内で実行
+                        // keypad.classList.add('hidden'); // 削除
+                        closeKeypadModal();
+                        break;
+                    case 'C':
+                        currentValue = '';
+                        break;
+                    case 'BS':
+                        currentValue = currentValue.slice(0, -1);
+                        break;
+                    case '0':
+                    case '1':
+                    case '2':
+                    case '3':
+                    case '4':
+                    case '5':
+                    case '6':
+                    case '7':
+                    case '8':
+                    case '9':
+                        // 0の時だけ特別扱い（0の後に00を押せないように）
+                        if (currentValue === '0') {
+                            currentValue = key;
+                        } else {
+                            currentValue += key;
+                        }
+                        break;
+                    case '00':
+                        // 0または空の時は00を押せない
+                        if (currentValue !== '0' && currentValue !== '') {
+                            currentValue += '00';
+                        }
+                        break;
+                    case '1000':
+                    case '5000':
+                    case '10000':
+                        const amount = parseInt(key, 10);
+                        const currentNum = parseInt(currentValue, 10) || 0;
+                        currentValue = (currentNum + amount).toString();
+                        break;
+                    case 'exact':
+                        currentValue = currentTotal.toString();
+                        break;
+                }
+                
+                // OK以外の場合、値を更新して計算
+                if (key !== 'OK') {
+                    receivedAmountInput.value = currentValue;
+                    // モーダル内の表示も更新 (コンマ区切り)
+                    keypadDisplay.textContent = parseInt(currentValue || '0', 10).toLocaleString();
+                    calculateChange();
+                }
+            });
+
+            // 電卓モーダルの開閉関数
+            function openKeypadModal() {
+                keypadModal.classList.remove('hidden');
+                setTimeout(() => {
+                    keypadModal.classList.remove('opacity-0');
+                    keypadModalContent.classList.remove('scale-95');
+                }, 10);
+            }
+
+            function closeKeypadModal() {
+                formatReceivedAmount(); // 閉じるタイミングで入力欄をフォーマット
+                keypadModal.classList.add('opacity-0');
+                keypadModalContent.classList.add('scale-95');
+                setTimeout(() => {
+                    keypadModal.classList.add('hidden');
+                }, 300);
+            }
+            
+            // 電卓モーダルの背景クリックで閉じる
+            keypadModal.addEventListener('click', (e) => {
+                if (e.target === keypadModal) {
+                    closeKeypadModal();
+                }
+            });
+
+            // 設定モーダルの開閉
+            openSettingsBtn.addEventListener('click', openSettingsModal);
+            closeSettingsBtn.addEventListener('click', closeSettingsModal);
+            // モーダルの背景クリックで閉じる
+            settingsModal.addEventListener('click', (e) => {
+                if (e.target === settingsModal) {
+                    closeSettingsModal();
+                }
+            });
+
+            // 設定モーダル内のフォーム送信
+            productForm.addEventListener('submit', handleSaveProduct);
+            bulkProductForm.addEventListener('submit', handleBulkSaveProduct);
+            cancelEditBtn.addEventListener('click', resetProductForm);
+
+            // 設定モーダル内の商品リストのボタン（イベント委任）
+            productSettingsList.addEventListener('click', (e) => {
+                const target = e.target;
+                // data-id属性を持つ最も近い要素からIDを取得
+                const id = target.closest('[data-id]')?.dataset.id;
+                
+                if (id && target.classList.contains('edit-product-btn')) {
+                    loadProductForEdit(parseInt(id, 10)); // 数値として渡す
+                } else if (id && target.classList.contains('delete-product-btn')) {
+                    // 削除ボタンの確認処理 (window.confirm を使用)
+                    if (window.confirm('この商品を削除しますか？\n（過去の売上記録には影響しません）')) {
+                         handleDeleteProduct(parseInt(id, 10)); // 数値として渡す
+                    }
+                }
+            });
+
+            // 履歴リストの削除ボタン (イベント委任)
+            historyList.addEventListener('click', (e) => {
+                const target = e.target;
+                const button = target.closest('.delete-history-btn');
+                if (button) {
+                    const id = button.dataset.id;
+                    if (id) {
+                        handleDeleteHistoryItem(parseInt(id, 10)); // 数値として渡す
+                    }
+                }
+            });
+
+            // --- アプリケーションの初期化実行 ---
+            initializeApp();
+        });
+    </script>
+</body>
+</html>
